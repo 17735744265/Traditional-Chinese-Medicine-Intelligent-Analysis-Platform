@@ -1,0 +1,90 @@
+# ===== Docker Compose 编排配置 =====
+# 定义三个服务：app(主应用) + redis(缓存) + chromadb(向量数据库，实际使用本地模式)
+# 注意：ChromaDB使用本地持久化模式（PersistentClient），此处chromadb服务仅作未来扩展预留
+
+# 使用 Docker Compose V2 语法
+version: "3.8"
+
+services:
+  # ===== 主应用服务 =====
+  app:
+    # 使用当前目录的 Dockerfile 构建镜像
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # 容器名称，方便识别
+    container_name: tcm-analysis-app
+    # 端口映射：宿主机端口:容器端口
+    ports:
+      - "8000:8000"
+    # 环境变量文件，加载 .env 中的配置
+    env_file:
+      - .env
+    # 依赖关系：确保 redis 先启动
+    depends_on:
+      redis:
+        condition: service_started
+    # 数据卷挂载：将本地 chroma_data 目录持久化到容器
+    # 这样容器重启后向量数据不会丢失
+    volumes:
+      - ./chroma_data:/app/chroma_data
+    # 重启策略：容器异常退出时自动重启
+    restart: unless-stopped
+    # 网络配置：加入自定义网络
+    networks:
+      - tcm-network
+
+  # ===== Redis 缓存服务 =====
+  redis:
+    # 使用 Redis 7 官方镜像
+    image: redis:7-alpine
+    # 容器名称
+    container_name: tcm-redis
+    # 端口映射（仅在调试时需要从宿主机访问）
+    ports:
+      - "6379:6379"
+    # 数据持久化：将 Redis 数据目录挂载到宿主机
+    volumes:
+      - redis_data:/data
+    # 重启策略
+    restart: unless-stopped
+    # 网络配置
+    networks:
+      - tcm-network
+    # Redis 启动命令
+    # --appendonly yes: 开启AOF持久化，确保数据不丢失
+    command: redis-server --appendonly yes
+
+  # ===== 前端服务 =====
+  frontend:
+    # 使用前端目录的 Dockerfile 构建镜像
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    # 容器名称
+    container_name: tcm-frontend
+    # 端口映射：宿主机3000端口 -> 容器80端口
+    ports:
+      - "3000:80"
+    # 依赖后端服务，确保后端先启动
+    depends_on:
+      - app
+    # 重启策略
+    restart: unless-stopped
+    # 网络配置
+    networks:
+      - tcm-network
+
+# ===== 数据卷定义 =====
+# 命名卷由 Docker 管理，数据存储在 /var/lib/docker/volumes/ 下
+volumes:
+  # Redis 数据持久化卷
+  redis_data:
+    driver: local
+
+# ===== 自定义网络 =====
+# 同一网络内的服务可以通过服务名互相访问
+# 例如 app 服务中可以通过 redis://redis:6379 连接 Redis
+networks:
+  tcm-network:
+    driver: bridge

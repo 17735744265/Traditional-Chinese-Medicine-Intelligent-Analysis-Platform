@@ -1,0 +1,188 @@
+/**
+ * 全局样式 - 中医药主题配色
+ * 深绿 / 暗金 / 米白色调，体现中医文化底蕴
+ */
+
+/* CSS 变量定义 - 中医主题色彩系统 */
+:root {
+  --tcm-green-deep: #1b4332;     /* 深绿 - 代表草药 */
+  --tcm-green: #2d6a4f;          /* 主绿 */
+  --tcm-green-light: #52b788;    /* 浅绿 */
+  --tcm-gold: #b08d57;           /* 暗金 - 代表经典 */
+  --tcm-gold-light: #d4a96a;     /* 浅金 */
+  --tcm-bg: #fafaf7;             /* 温暖米白背景 */
+  --tcm-bg-card: #ffffff;        /* 卡片白 */
+  --tcm-text: #2c3e2d;           /* 深绿文字 */
+  --tcm-text-secondary: #6b7c6e; /* 辅助文字 */
+  --tcm-border: #e8e4dc;         /* 边框色 */
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
+    sans-serif;
+  background-color: var(--tcm-bg);
+  color: var(--tcm-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 滚动条样式 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--tcm-green-light);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--tcm-green);
+}
+
+/* Markdown 渲染区域样式 */
+.markdown-body {
+  line-height: 1.8;
+  font-size: 15px;
+  color: var(--tcm-text);
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  color: var(--tcm-green-deep);
+  margin-top: 1.2em;
+  margin-bottom: 0.6em;
+  font-weight: 600;
+}
+
+.markdown-body h1 { font-size: 1.6em; border-bottom: 2px solid var(--tcm-gold); padding-bottom: 0.3em; }
+.markdown-body h2 { font-size: 1.35em; }
+.markdown-body h3 { font-size: 1.15em; }
+
+.markdown-body p {
+  margin-bottom: 0.8em;
+}
+
+.markdown-body ul, .markdown-body ol {
+  padding-left: 1.5em;
+  margin-bottom: 0.8em;
+}
+
+.markdown-body li {
+  margin-bottom: 0.3em;
+}
+
+.markdown-body blockquote {
+  border-left: 4px solid var(--tcm-gold);
+  background: #f8f5ef;
+  padding: 0.8em 1em;
+  margin: 1em 0;
+  border-radius: 0 6px 6px 0;
+}
+
+.markdown-body code {
+  background: #f0ede6;
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-size: 0.9em;
+  color: var(--tcm-green-deep);
+}
+
+.markdown-body pre {
+  background: #1b4332;
+  color: #e8e4dc;
+  padding: 1em;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 1em 0;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+}
+
+.markdown-body th, .markdown-body td {
+  border: 1px solid var(--tcm-border);
+  padding: 0.6em 0.8em;
+  text-align: left;
+}
+
+.markdown-body th {
+  background: var(--tcm-green-deep);
+  color: white;
+  font-weight: 600;
+}
+
+.markdown-body tr:nth-child(even) {
+  background: #f8f5ef;
+}
+
+/* 来源引用样式 */
+.source-citation {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: linear-gradient(135deg, #f0ede6, #f8f5ef);
+  border: 1px solid var(--tcm-gold-light);
+  border-radius: 12px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--tcm-gold);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.source-citation:hover {
+  background: var(--tcm-gold);
+  color: white;
+  transform: translateY(-1px);
+}
+
+/* Agent 过程卡片动画 */
+.agent-card-enter {
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 流式输出光标 */
+.streaming-cursor::after {
+  content: '▊';
+  animation: blink 1s infinite;
+  color: var(--tcm-green);
+}
+
+@keyframes blink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
