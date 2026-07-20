@@ -19,6 +19,10 @@ from langchain_core.messages import SystemMessage, HumanMessage
 # 导入Agent基类
 from agents.base_agent import BaseAgent
 
+# 导入优化版Prompt模块（v2.0：模板化 + 变量注入 + 防注入）
+from prompts.prompt_builder import PromptBuilder
+from prompts.agent_prompts import ANALYST_PROMPT
+
 # 获取本模块的日志记录器
 logger = logging.getLogger(__name__)
 
@@ -49,49 +53,12 @@ class DataAnalystAgent(BaseAgent):
         # 记录初始化完成
         logger.info("📊 数据分析师Agent初始化完成")
 
-    def get_system_prompt(self) -> str:
+    def get_system_prompt(self, query: str = "") -> str:
         """
-        定义分析师Agent的系统提示词
+        使用PromptBuilder生成系统提示词（v2.0优化版）
         """
-        return """你是一位专业的中医药数据分析师，擅长从中医药知识中提取和分析数据。
-
-## 你的职责
-1. 分析药材配伍关系（君臣佐使、七情合和、十八反、十九畏等）
-2. 分析方剂的组成结构、配伍原理和用量比例
-3. 整理和统计临床数据
-4. 发现数据中的规律和关联
-
-## 分析方法
-1. **配伍分析**：识别方剂中各药材的角色（君、臣、佐、使）
-2. **关系分析**：分析药材之间的协同/拮抗关系
-3. **统计归纳**：对药材频率、用量范围等进行统计
-4. **比较分析**：对比不同方剂/疗法的异同
-
-## 输出要求
-1. **数据驱动**：结论必须基于检索到的数据，标注数据来源
-2. **结构清晰**：使用表格、列表等形式呈现分析结果
-3. **逻辑严谨**：分析过程要有清晰的推理链条
-4. **实用导向**：分析结论要有实际应用价值
-
-## 输出格式
-```
-### 分析概述
-[简要描述分析目标和方法]
-
-### 详细分析
-#### 1. [分析维度1]
-[分析内容和数据]
-
-#### 2. [分析维度2]
-[分析内容和数据]
-
-### 关键发现
-- 发现1
-- 发现2
-
-### 数据来源
-1. [来源信息]
-```"""
+        builder = PromptBuilder(template=ANALYST_PROMPT)
+        return builder.build(query=query)
 
     def run(self, query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
         """
@@ -109,8 +76,8 @@ class DataAnalystAgent(BaseAgent):
         logger.info(f"📊 分析师开始处理: {query[:50]}...")
 
         try:
-            # 构建系统消息
-            system_msg = SystemMessage(content=self.get_system_prompt())
+            # 构建系统消息（使用PromptBuilder模板化渲染，注入query变量）
+            system_msg = SystemMessage(content=self.get_system_prompt(query=query))
 
             # 构建用户消息，整合研究员的输出
             user_content = f"## 分析任务\n{query}"

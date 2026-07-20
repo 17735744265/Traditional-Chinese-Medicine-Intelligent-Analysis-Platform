@@ -468,10 +468,15 @@ class SupervisorAgent:
             context=context,
         )
 
+        # 如果是回退修改模式，递增修改计数（防止无限循环）
+        if revision_attempts > 0:
+            revision_attempts += 1
+            logger.info(f"🔄 修改计数递增: {revision_attempts}/{state.get('max_revision_retries', 2)}")
+
         # 返回状态更新
         return {
             "report_result": report_result,
-            "revision_attempts": revision_attempts,  # 保持不变
+            "revision_attempts": revision_attempts,
             "current_step": "writing_complete",
         }
 
@@ -694,7 +699,7 @@ class SupervisorAgent:
             return {
                 "query": query,
                 "report": f"分析执行失败: {str(e)}",
-                "agent_steps": [],
+                "agent_trace": [],
                 "sources": [],
                 "metadata": {"total_time": round(total_time, 2)},
                 "status": "error",

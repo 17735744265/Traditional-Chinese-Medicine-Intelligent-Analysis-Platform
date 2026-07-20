@@ -1,16 +1,34 @@
-langchain>=0.2.0
-langgraph>=0.2.0
-langchain-openai>=0.1.0
-openai>=1.30.0
-sentence-transformers>=2.7.0
-FlagEmbedding>=1.2.0
-chromadb>=0.5.0
-rank-bm25>=0.2.2
-redis>=5.0.0
-fastapi>=0.110.0
-uvicorn[standard]>=0.29.0
-python-dotenv>=1.0.0
-numpy>=1.24.0
-jieba>=0.42.1
-pydantic>=2.5.0
-loguru>=0.7.0
+# ===== 大语言模型相关 =====
+langchain>=0.2.0                    # LangChain核心框架
+langgraph>=0.2.0                    # LangGraph状态图框架
+langchain-openai>=0.1.0             # OpenAI兼容接口适配器
+openai>=1.30.0                      # OpenAI SDK（DeepSeek兼容）
+
+# ===== 嵌入模型相关 =====
+sentence-transformers>=2.7.0        # BGE-m3嵌入模型加载
+FlagEmbedding>=1.2.0                # BGE系列模型工具包
+
+# ===== 向量数据库 =====
+chromadb>=0.5.0                     # ChromaDB向量数据库
+
+# ===== 稀疏检索 =====
+rank-bm25>=0.2.2                    # BM25稀疏检索
+
+# ===== 缓存与短期记忆 =====
+redis>=5.0.0                        # Redis客户端
+
+# ===== Web框架 =====
+fastapi>=0.110.0                    # FastAPI异步Web框架
+uvicorn[standard]>=0.29.0           # ASGI服务器
+python-multipart>=0.0.6             # FastAPI文件上传支持（UploadFile必需）
+
+# ===== 环境变量与配置 =====
+python-dotenv>=1.0.0                # .env文件加载
+
+# ===== 数据处理 =====
+numpy>=1.24.0                       # 数值计算
+jieba>=0.42.1                       # 中文分词
+pydantic>=2.5.0                     # 数据验证与序列化
+
+# ===== 日志 =====
+loguru>=0.7.0                       # 增强日志库

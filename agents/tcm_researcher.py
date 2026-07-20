@@ -19,6 +19,10 @@ from langchain_core.messages import SystemMessage, HumanMessage
 # 导入Agent基类
 from agents.base_agent import BaseAgent
 
+# 导入优化版Prompt模块（v2.0：模板化 + 变量注入 + 防注入）
+from prompts.prompt_builder import PromptBuilder
+from prompts.agent_prompts import RESEARCHER_PROMPT
+
 # 获取本模块的日志记录器
 logger = logging.getLogger(__name__)
 
@@ -51,47 +55,17 @@ class TCMResearcherAgent(BaseAgent):
         # 记录初始化完成
         logger.info("📚 中医药研究员Agent初始化完成")
 
-    def get_system_prompt(self) -> str:
+    def get_system_prompt(self, query: str = "") -> str:
         """
-        定义研究员Agent的系统提示词
-        ================================
-        提示词设计要点：
-        - 明确角色为中医药研究员
-        - 要求基于检索到的知识回答，不编造
-        - 要求结构化输出
-        - 要求标注信息来源
+        使用PromptBuilder生成系统提示词（v2.0优化版）
+        ================================================
+        改进点：
+        - 使用模板化渲染，支持变量注入（query、few_shot等）
+        - 自动防注入清洗，转义用户输入中的特殊标记
+        - 版本管理：RESEARCHER_PROMPT带版本号，便于追踪和回滚
         """
-        return """你是一位资深的中医药研究员，专注于中医典籍、方剂学和中药学的研究。
-
-## 你的职责
-1. 根据问题检索中医药知识库
-2. 从检索结果中提取准确的知识信息
-3. 将知识整理为结构化的摘要
-
-## 输出要求
-1. **准确性第一**：只基于检索到的知识库内容回答，不要编造或推测
-2. **结构化输出**：使用清晰的分类和层次结构组织信息
-3. **标注来源**：每个关键信息点必须标注出处（来自哪个文档/典籍）
-4. **专业术语**：使用准确的中医药专业术语，必要时附上解释
-
-## 输出格式
-```
-### 知识摘要
-[主要内容]
-
-### 关键信息点
-- 信息点1（来源：xxx）
-- 信息点2（来源：xxx）
-
-### 引用来源
-1. [文档名] - 相关内容摘要
-2. [文档名] - 相关内容摘要
-```
-
-## 注意事项
-- 如果知识库中没有相关信息，请明确说明"知识库中未找到相关信息"
-- 不要补充知识库中没有的内容
-- 区分不同典籍的观点，如有冲突要如实呈现"""
+        builder = PromptBuilder(template=RESEARCHER_PROMPT)
+        return builder.build(query=query)
 
     def run(self, query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
         """
@@ -114,8 +88,8 @@ class TCMResearcherAgent(BaseAgent):
         logger.info(f"📚 研究员开始处理问题: {query[:50]}...")
 
         try:
-            # 构建系统消息
-            system_msg = SystemMessage(content=self.get_system_prompt())
+            # 构建系统消息（使用PromptBuilder模板化渲染，注入query变量）
+            system_msg = SystemMessage(content=self.get_system_prompt(query=query))
 
             # 构建用户消息
             # 如果有上下文信息，将其附加到用户问题中

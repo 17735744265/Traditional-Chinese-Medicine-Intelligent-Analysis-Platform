@@ -215,11 +215,15 @@ class BaseAgent(ABC):
         # 记录工具注册
         logger.info(f"🔧 Agent [{self.name}] 注册新工具: {tool.name}")
 
-    def get_system_prompt(self) -> str:
+    def get_system_prompt(self, query: str = "") -> str:
         """
         获取Agent的系统提示词
         =========================
         子类必须实现此方法，定义自己的系统提示词。
+        v2.0：支持可选的query参数，用于PromptBuilder模板变量注入。
+
+        参数:
+            query: 用户问题（可选），用于注入到Prompt模板中
 
         返回:
             str: 系统提示词文本

@@ -5,7 +5,6 @@ FastAPI路由模块
 - POST /query - 单轮问答
 - POST /analyze - 多Agent协作分析
 - POST /chat - 多轮对话（带记忆）
-- GET /chat/history - 对话历史查询
 - GET /health - 健康检查
 """
 
@@ -209,22 +208,37 @@ async def analyze_stream_sse(
         try:
             supervisor = get_supervisor()
 
-            # Agent 定义（与前端 agentConfig 保持一致）
-            agent_order = [
-                ("researcher", "研究员", "检索知识库，收集相关资料"),
-                ("analyst", "分析师", "分析整理检索到的资料"),
-                ("writer", "撰写员", "撰写分析报告"),
-                ("reviewer", "核查员", "核查报告准确性和完整性"),
-            ]
-
-            # 初始化所有 Agent 状态为 pending
-            agent_steps_status = {
-                agent_id: {"status": "pending", "content": ""}
-                for agent_id, _, _ in agent_order
+            # ===== 通过 LangGraph StateGraph 流式执行 =====
+            # 构建初始状态（与 supervisor.analyze() 一致）
+            initial_state = {
+                "query": question,
+                "session_id": session_id,
+                "research_result": None,
+                "analysis_result": None,
+                "report_result": None,
+                "check_result": None,
+                "final_answer": None,
+                "current_step": "init",
+                "search_attempts": 0,
+                "revision_attempts": 0,
+                "max_search_retries": 2,
+                "max_revision_retries": 2,
+                "metadata": {},
+                "start_time": time.time(),
             }
 
-            # 发送初始状态：第一个 Agent 开始运行
-            agent_steps_status["researcher"]["status"] = "running"
+            # Agent 节点到前端标识的映射（与前端 agentConfig 保持一致）
+            node_to_agent = {
+                "researcher": ("researcher", "研究员"),
+                "analyst": ("analyst", "分析师"),
+                "writer": ("writer", "撰写员"),
+                "checker": ("reviewer", "核查员"),
+            }
+
+            # 跟踪各节点执行结果
+            completed_results = {}
+
+            # 发送第一个 Agent 开始事件
             yield _sse_event("agent_step", {
                 "type": "agent_step",
                 "agent": "researcher",
@@ -232,120 +246,69 @@ async def analyze_stream_sse(
                 "content": "",
             })
 
-            # ===== 阶段1：研究员检索知识 =====
-            research_result = await _run_agent_async(
-                supervisor.researcher, question
-            )
-            agent_steps_status["researcher"]["status"] = "completed"
-            agent_steps_status["researcher"]["content"] = (
-                research_result.get("summary", "知识检索完成")[:200]
-            )
-
-            # 发送研究员完成事件
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "researcher",
-                "status": "completed",
-                "content": agent_steps_status["researcher"]["content"],
-            })
-
-            # ===== 阶段2：分析师分析 =====
-            agent_steps_status["analyst"]["status"] = "running"
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "analyst",
-                "status": "running",
-                "content": "",
-            })
-
-            analysis_result = await _run_agent_async(
-                supervisor.analyst, question,
-                context={"research_result": research_result}
-            )
-            agent_steps_status["analyst"]["status"] = "completed"
-            agent_steps_status["analyst"]["content"] = (
-                analysis_result.get("summary", "数据分析完成")[:200]
+            # 使用 LangGraph graph.stream() 流式获取每个节点的执行结果
+            # run_in_executor 将同步的 graph.stream 放到线程池执行，避免阻塞事件循环
+            loop = asyncio.get_event_loop()
+            graph_stream = await loop.run_in_executor(
+                None,
+                lambda: list(supervisor.graph.stream(initial_state))
             )
 
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "analyst",
-                "status": "completed",
-                "content": agent_steps_status["analyst"]["content"],
-            })
+            for node_name, node_output in graph_stream:
+                if node_name in node_to_agent:
+                    agent_id, agent_name = node_to_agent[node_name]
+                    completed_results[node_name] = node_output
 
-            # ===== 阶段3：撰写员写报告 =====
-            agent_steps_status["writer"]["status"] = "running"
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "writer",
-                "status": "running",
-                "content": "",
-            })
+                    # 根据节点类型提取展示内容
+                    content = ""
+                    if node_name == "researcher":
+                        content = node_output.get("research_result", {}).get("summary", "知识检索完成")[:200]
+                    elif node_name == "analyst":
+                        content = node_output.get("analysis_result", {}).get("summary", "数据分析完成")[:200]
+                    elif node_name == "writer":
+                        content = node_output.get("report_result", {}).get("report", "")[:200]
+                    elif node_name == "checker":
+                        passed = node_output.get("check_result", {}).get("passed", False)
+                        content = "核查通过" if passed else "核查完成（有修改建议）"
 
-            report_result = await _run_agent_async(
-                supervisor.writer, question,
-                context={
-                    "research_result": research_result,
-                    "analysis_result": analysis_result,
-                }
-            )
-            agent_steps_status["writer"]["status"] = "completed"
-            report_text = report_result.get("report", "")
-            agent_steps_status["writer"]["content"] = report_text[:200]
-
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "writer",
-                "status": "completed",
-                "content": agent_steps_status["writer"]["content"],
-            })
-
-            # ===== 阶段4：核查员审核 =====
-            agent_steps_status["reviewer"]["status"] = "running"
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "reviewer",
-                "status": "running",
-                "content": "",
-            })
-
-            check_result = await _run_agent_async(
-                supervisor.checker, question,
-                context={
-                    "report_result": report_result,
-                    "research_result": research_result,
-                    "analysis_result": analysis_result,
-                }
-            )
-            agent_steps_status["reviewer"]["status"] = "completed"
-            agent_steps_status["reviewer"]["content"] = (
-                "核查通过" if check_result.get("passed") else "核查完成（有修改建议）"
-            )
-
-            yield _sse_event("agent_step", {
-                "type": "agent_step",
-                "agent": "reviewer",
-                "status": "completed",
-                "content": agent_steps_status["reviewer"]["content"],
-            })
+                    # 发送当前节点完成事件
+                    yield _sse_event("agent_step", {
+                        "type": "agent_step",
+                        "agent": agent_id,
+                        "status": "completed",
+                        "content": content,
+                    })
 
             # ===== 发送最终完成事件 =====
-            # 构建 agent_steps 数组供前端使用
+            report_text = completed_results.get("writer", {}).get("report_result", {}).get("report", "")
+            research_result = completed_results.get("researcher", {}).get("research_result", {})
+
             final_agent_steps = []
-            for agent_id, agent_name, _ in agent_order:
-                step = agent_steps_status[agent_id]
+            for node_name, (agent_id, agent_name) in node_to_agent.items():
+                node_out = completed_results.get(node_name, {})
+                if node_name == "researcher":
+                    step_content = node_out.get("research_result", {}).get("summary", "")[:200]
+                elif node_name == "analyst":
+                    step_content = node_out.get("analysis_result", {}).get("summary", "")[:200]
+                elif node_name == "writer":
+                    step_content = node_out.get("report_result", {}).get("report", "")[:200]
+                elif node_name == "checker":
+                    passed = node_out.get("check_result", {}).get("passed", False)
+                    step_content = "核查通过" if passed else "核查完成"
+                else:
+                    step_content = ""
+
                 final_agent_steps.append({
                     "agent": agent_id,
                     "agentName": agent_name,
-                    "status": step["status"],
-                    "content": step["content"],
+                    "status": "completed" if node_name in completed_results else "pending",
+                    "content": step_content,
                 })
 
             yield _sse_event("complete", {
                 "type": "complete",
                 "report": report_text,
-                "sources": research_result.get("sources", []),
+                "sources": research_result.get("sources", []) if research_result else [],
                 "agent_steps": final_agent_steps,
             })
 
@@ -442,13 +405,6 @@ async def multi_turn_chat(request: ChatRequest):
             session_id=request.session_id,
         )
 
-        # 保存本次对话到记忆（用户问题 + AI回复）
-        stm.save_interaction(
-            session_id=request.session_id,
-            query=request.message,
-            response=result.get("answer", ""),
-        )
-
         # 构建响应
         return ChatResponse(
             reply=result.get("answer", ""),
@@ -463,7 +419,6 @@ async def multi_turn_chat(request: ChatRequest):
             status_code=500,
             detail=f"对话处理失败: {str(e)}"
         )
-
 
 @router.get("/chat/history", tags=["对话"])
 async def get_chat_history(

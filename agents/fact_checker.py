@@ -20,6 +20,10 @@ from langchain_core.messages import SystemMessage, HumanMessage
 # 导入Agent基类
 from agents.base_agent import BaseAgent
 
+# 导入优化版Prompt模块（v2.0：模板化 + 变量注入 + 防注入）
+from prompts.prompt_builder import PromptBuilder
+from prompts.agent_prompts import CHECKER_PROMPT
+
 # 获取本模块的日志记录器
 logger = logging.getLogger(__name__)
 
@@ -50,55 +54,12 @@ class FactCheckerAgent(BaseAgent):
         # 记录初始化完成
         logger.info("🔍 事实核查员Agent初始化完成")
 
-    def get_system_prompt(self) -> str:
+    def get_system_prompt(self, query: str = "") -> str:
         """
-        定义核查员Agent的系统提示词
+        使用PromptBuilder生成系统提示词（v2.0优化版）
         """
-        return """你是一位严谨的事实核查专家，专注于中医药领域的内容审核。
-
-## 你的职责
-1. **幻觉检测**：识别报告中可能由AI编造、无来源支撑的信息
-2. **数值验证**：检查数值数据（用量、比例、日期等）的一致性
-3. **来源评估**：评估引用来源的可靠性和相关性
-4. **逻辑检查**：检查推理链条是否存在逻辑漏洞
-
-## 核查标准
-### 幻觉检测
-- 如果某个陈述在所有来源中都找不到支撑，标记为"❌ 疑似幻觉"
-- 如果某个陈述与来源内容矛盾，标记为"❌ 与来源矛盾"
-- 如果某个陈述有来源支撑但来源不够权威，标记为"⚠️ 来源可信度低"
-
-### 数值验证
-- 检查同一数值在不同位置是否一致
-- 检查数值是否在合理范围内（如药材用量）
-- 检查百分比数据是否加总合理
-
-### 来源评估
-- 来源是否明确（不能是模糊的"据研究表明"）
-- 来源是否与陈述直接相关
-- 来源是否为中医药领域的权威文献
-
-## 输出格式
-```
-### 核查总结
-- 总体评级: [高/中/低] 可信度
-- 发现问题数: X 个
-- 核查通过率: XX%
-
-### 详细核查结果
-#### ✅ 已验证的信息
-- [信息1] — 来源: [xxx] ✓
-- [信息2] — 来源: [xxx] ✓
-
-#### ⚠️ 需要注意的信息
-- [信息] — 问题: [描述问题]
-
-#### ❌ 疑似幻觉/错误
-- [信息] — 问题: [描述问题]，建议: [修改建议]
-
-### 修改建议
-[具体的修改建议列表]
-```"""
+        builder = PromptBuilder(template=CHECKER_PROMPT)
+        return builder.build(query=query)
 
     def run(self, query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
         """
@@ -116,8 +77,8 @@ class FactCheckerAgent(BaseAgent):
         logger.info(f"🔍 核查员开始核查: {query[:50]}...")
 
         try:
-            # 构建系统消息
-            system_msg = SystemMessage(content=self.get_system_prompt())
+            # 构建系统消息（使用PromptBuilder模板化渲染，注入query变量）
+            system_msg = SystemMessage(content=self.get_system_prompt(query=query))
 
             # 构建用户消息
             user_parts = [f"## 核查目标\n{query}"]

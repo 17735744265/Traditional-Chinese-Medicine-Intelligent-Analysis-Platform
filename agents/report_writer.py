@@ -16,6 +16,10 @@ from langchain_core.messages import SystemMessage, HumanMessage
 # 导入Agent基类
 from agents.base_agent import BaseAgent
 
+# 导入优化版Prompt模块（v2.0：模板化 + 变量注入 + 防注入）
+from prompts.prompt_builder import PromptBuilder
+from prompts.agent_prompts import WRITER_PROMPT
+
 # 获取本模块的日志记录器
 logger = logging.getLogger(__name__)
 
@@ -46,52 +50,12 @@ class ReportWriterAgent(BaseAgent):
         # 记录初始化完成
         logger.info("✍️ 报告撰稿人Agent初始化完成")
 
-    def get_system_prompt(self) -> str:
+    def get_system_prompt(self, query: str = "") -> str:
         """
-        定义撰稿人Agent的系统提示词
+        使用PromptBuilder生成系统提示词（v2.0优化版）
         """
-        return """你是一位专业的中医药分析报告撰写专家。
-
-## 你的职责
-将研究员和分析师的输出整合为一篇完整、专业、有据可查的分析报告。
-
-## 核心原则
-1. **来源必标注**：报告中的每一个事实性陈述都必须标注出处来源
-2. **忠实于原始数据**：不得添加研究员和分析师未提供的信息
-3. **结构清晰**：使用标准的报告格式，层次分明
-4. **专业准确**：中医药术语使用准确，概念解释清晰
-
-## 报告结构要求
-```
-# [报告标题]
-
-## 摘要
-[200字以内的核心要点总结]
-
-## 一、背景概述
-[相关背景知识介绍]
-
-## 二、详细分析
-### 2.1 [分析维度1]
-[详细分析内容]（来源：xxx）
-
-### 2.2 [分析维度2]
-[详细分析内容]（来源：xxx）
-
-## 三、关键发现
-[列出3-5个核心发现]
-
-## 四、来源与参考
-[完整的信息来源列表]
-
-## 五、可信度评估
-[对报告中各部分信息的可信度进行说明]
-```
-
-## 重要约束
-- 如果某个部分缺乏足够的来源支撑，必须明确标注"[来源不足，仅供参考]"
-- 对于有争议或不确定的信息，标注"[存在争议]"或"[需进一步验证]"
-- 严禁编造来源或虚构引用"""
+        builder = PromptBuilder(template=WRITER_PROMPT)
+        return builder.build(query=query)
 
     def run(self, query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
         """
@@ -109,8 +73,8 @@ class ReportWriterAgent(BaseAgent):
         logger.info(f"✍️ 撰稿人开始撰写报告: {query[:50]}...")
 
         try:
-            # 构建系统消息
-            system_msg = SystemMessage(content=self.get_system_prompt())
+            # 构建系统消息（使用PromptBuilder模板化渲染，注入query变量）
+            system_msg = SystemMessage(content=self.get_system_prompt(query=query))
 
             # 构建用户消息，整合所有前序Agent的输出
             user_parts = [f"## 分析主题\n{query}"]
