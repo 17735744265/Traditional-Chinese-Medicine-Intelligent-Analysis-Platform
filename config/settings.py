@@ -84,7 +84,7 @@ class Settings:
 
     # ===== 检索参数 =====
     # 余弦相似度阈值，低于此值认为检索结果不相关
-    SIMILARITY_THRESHOLD: float = float(os.getenv("SIMILARITY_THRESHOLD", "0.75"))
+    SIMILARITY_THRESHOLD: float = float(os.getenv("SIMILARITY_THRESHOLD", "0.4"))
     # 初始检索返回的文档数量（重排序前的候选集大小）
     TOP_K: int = int(os.getenv("TOP_K", "20"))
     # 重排序后最终保留的文档数量

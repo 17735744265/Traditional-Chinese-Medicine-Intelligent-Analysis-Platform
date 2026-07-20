@@ -50,6 +50,18 @@ from memory.short_term import ShortTermMemory
 # 获取本模块的日志记录器
 logger = logging.getLogger(__name__)
 
+# 前端 AgentStatus 合法值集合
+_VALID_AGENT_STATUSES = {"pending", "running", "completed", "error"}
+
+
+def _normalize_status(raw: str | None) -> str:
+    """将后端状态值标准化为前端 AgentStatus 类型可接受的值"""
+    if raw and raw in _VALID_AGENT_STATUSES:
+        return raw
+    if raw == "failed":
+        return "error"
+    return "pending"  # 未知或空值默认映射为 pending
+
 
 # ===== 定义状态类型 =====
 # AgentState定义了在工作流中传递的状态数据结构
@@ -468,10 +480,9 @@ class SupervisorAgent:
             context=context,
         )
 
-        # 如果是回退修改模式，递增修改计数（防止无限循环）
-        if revision_attempts > 0:
-            revision_attempts += 1
-            logger.info(f"🔄 修改计数递增: {revision_attempts}/{state.get('max_revision_retries', 2)}")
+        # 递增修改计数（防止无限循环）
+        revision_attempts += 1
+        logger.info(f"🔄 修改计数: {revision_attempts}/{state.get('max_revision_retries', 2)}")
 
         # 返回状态更新
         return {
@@ -538,7 +549,7 @@ class SupervisorAgent:
             # 核查通过
             logger.info("➡️ 路由决策: 核查通过 → 结束")
             return "finish"
-        elif revision_attempts < max_revisions:
+        elif revision_attempts <= max_revisions:
             # 核查不通过但可以修改
             logger.info(f"➡️ 路由决策: 核查不通过，修改 ({revision_attempts}/{max_revisions}) → 回退撰稿人")
             # 增加修改计数
@@ -643,25 +654,27 @@ class SupervisorAgent:
                     {
                         "agent": "researcher",
                         "agentName": "研究员",
-                        "status": research_result.get("status", "unknown"),
+                        "status": _normalize_status(research_result.get("status")),
                         "content": research_result.get("summary", "")[:200],
                     },
                     {
                         "agent": "analyst",
                         "agentName": "分析师",
-                        "status": final_state.get("analysis_result", {}).get("status", "unknown"),
+                        "status": _normalize_status(
+                            final_state.get("analysis_result", {}).get("status")
+                        ),
                         "content": final_state.get("analysis_result", {}).get("summary", "")[:200],
                     },
                     {
                         "agent": "writer",
                         "agentName": "撰写员",
-                        "status": report_result.get("status", "unknown"),
+                        "status": _normalize_status(report_result.get("status")),
                         "content": report_result.get("report", "")[:200],
                     },
                     {
                         "agent": "reviewer",
                         "agentName": "核查员",
-                        "status": check_result.get("status", "unknown"),
+                        "status": _normalize_status(check_result.get("status")),
                         "content": "核查通过" if check_result.get("passed") else "核查完成",
                         "passed": check_result.get("passed", False),
                     },

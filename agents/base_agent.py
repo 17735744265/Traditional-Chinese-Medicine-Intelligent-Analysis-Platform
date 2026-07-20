@@ -21,7 +21,7 @@ from abc import ABC, abstractmethod
 from langchain_openai import ChatOpenAI
 # 导入LangChain的工具和消息类型
 from langchain_core.tools import Tool
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, ToolMessage
 
 # 导入配置
 from config.settings import settings
@@ -166,11 +166,47 @@ class BaseAgent(ABC):
         try:
             # 调用LLM
             response = target_llm.invoke(messages)
+            # 增加调用计数
+            self.total_calls += 1
+
+            # ===== Function Calling 工具执行循环 =====
+            # 当LLM返回tool_calls时，需要：
+            # 1. 执行工具函数
+            # 2. 将工具结果作为ToolMessage返回给LLM
+            # 3. LLM根据工具结果生成最终回答
+            # 循环直到LLM不再调用工具（返回最终文本回复）
+            max_tool_rounds = 5  # 最多5轮工具调用，防止死循环
+            tool_round = 0
+
+            while hasattr(response, 'tool_calls') and response.tool_calls and tool_round < max_tool_rounds:
+                tool_round += 1
+                logger.info(f"🔧 Agent [{self.name}] 第{tool_round}轮工具调用，共{len(response.tool_calls)}个tool_calls")
+
+                # 将AI的tool_call消息加入对话历史
+                messages.append(response)
+
+                # 逐个执行工具调用
+                for tool_call in response.tool_calls:
+                    tool_name = tool_call["name"]
+                    tool_args = tool_call["args"]
+                    tool_id = tool_call["id"]
+
+                    logger.info(f"🔧 执行工具: {tool_name}({tool_args})")
+
+                    # 查找并执行工具
+                    tool_result = self._execute_tool(tool_name, tool_args)
+
+                    # 将工具结果作为ToolMessage加入消息列表
+                    messages.append(ToolMessage(
+                        content=tool_result,
+                        tool_call_id=tool_id,
+                    ))
+
+                # 将带有工具结果的完整消息重新发送给LLM
+                response = target_llm.invoke(messages)
 
             # 计算耗时
             elapsed = time.time() - start_time
-            # 增加调用计数
-            self.total_calls += 1
 
             # 尝试获取token使用信息
             if hasattr(response, 'response_metadata'):
@@ -184,7 +220,7 @@ class BaseAgent(ABC):
             # 记录调用结果
             logger.info(
                 f"📥 Agent [{self.name}] LLM响应完成: "
-                f"耗时={elapsed:.2f}s, tokens={tokens}"
+                f"耗时={elapsed:.2f}s, tokens={tokens}, 工具轮次={tool_round}"
             )
 
             # 返回响应
@@ -198,6 +234,33 @@ class BaseAgent(ABC):
             )
             # 抛出异常，由上层处理
             raise
+
+    def _execute_tool(self, tool_name: str, tool_args: dict) -> str:
+        """
+        根据工具名称查找并执行工具
+        ================================
+        在已注册的工具列表中查找匹配的工具，传入参数并执行。
+
+        参数:
+            tool_name: 工具名称
+            tool_args: 工具参数字典
+
+        返回:
+            str: 工具执行结果文本
+        """
+        for tool in self.tools:
+            if tool.name == tool_name:
+                try:
+                    # LangChain Tool 的 invoke 方法接收参数字典
+                    result = tool.invoke(tool_args)
+                    return str(result)
+                except Exception as e:
+                    logger.error(f"❌ 工具 [{tool_name}] 执行失败: {e}")
+                    return f"工具执行失败: {str(e)}"
+
+        # 未找到匹配工具
+        logger.warning(f"⚠️ 未找到工具: {tool_name}")
+        return f"未找到工具: {tool_name}"
 
     def register_tool(self, tool: Tool) -> None:
         """

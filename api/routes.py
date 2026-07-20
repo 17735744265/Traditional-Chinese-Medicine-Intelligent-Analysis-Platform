@@ -15,6 +15,7 @@ import time
 # 导入异步和JSON
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 # 导入类型提示
 from typing import Dict, Any, AsyncGenerator
 
@@ -235,8 +236,12 @@ async def analyze_stream_sse(
                 "checker": ("reviewer", "核查员"),
             }
 
-            # 跟踪各节点执行结果
+            # Agent 节点的执行顺序（用于发送 running 事件）
+            agent_nodes_order = ["researcher", "analyst", "writer", "checker"]
+
+            # 跟踪各节点执行结果和已完成的节点
             completed_results = {}
+            seen_nodes: set = set()  # 追踪已完成的节点名（node_name）
 
             # 发送第一个 Agent 开始事件
             yield _sse_event("agent_step", {
@@ -246,30 +251,51 @@ async def analyze_stream_sse(
                 "content": "",
             })
 
-            # 使用 LangGraph graph.stream() 流式获取每个节点的执行结果
-            # run_in_executor 将同步的 graph.stream 放到线程池执行，避免阻塞事件循环
-            loop = asyncio.get_event_loop()
-            graph_stream = await loop.run_in_executor(
-                None,
-                lambda: list(supervisor.graph.stream(initial_state))
-            )
+            # ===== 真正的流式执行：使用 asyncio.Queue + 线程 =====
+            # 将 graph.stream() 放在线程中执行，每完成一个节点立即通过
+            # asyncio.Queue 推送给主协程，再由主协程 yield SSE 事件。
+            # 这样前端可以实时看到每个 Agent 的执行进度。
+            event_loop = asyncio.get_event_loop()
+            result_queue: asyncio.Queue = asyncio.Queue()
 
-            for node_name, node_output in graph_stream:
+            def run_graph_thread():
+                """在独立线程中运行 graph.stream()，逐个推入异步队列"""
+                try:
+                    # graph.stream() 返回 {node_name: state_updates} 格式的字典
+                    for chunk in supervisor.graph.stream(initial_state):
+                        for node_name, node_output in chunk.items():
+                            # call_soon_threadsafe 确保线程安全地写入 asyncio.Queue
+                            event_loop.call_soon_threadsafe(
+                                result_queue.put_nowait, (node_name, node_output)
+                            )
+                    # 发送结束标记
+                    event_loop.call_soon_threadsafe(result_queue.put_nowait, None)
+                except Exception as e:
+                    event_loop.call_soon_threadsafe(result_queue.put_nowait, ("__error__", str(e)))
+
+            # 在单线程 executor 中启动 graph 执行（确保生成器状态一致）
+            executor = ThreadPoolExecutor(max_workers=1)
+            loop = asyncio.get_event_loop()
+            loop.run_in_executor(executor, run_graph_thread)
+
+            # 逐个消费队列中的结果，每收到一个就 yield SSE 事件
+            while True:
+                item = await result_queue.get()
+                if item is None:
+                    break  # 正常结束
+
+                node_name, node_output = item
+
+                # 处理错误
+                if node_name == "__error__":
+                    raise Exception(str(node_output))
+
                 if node_name in node_to_agent:
                     agent_id, agent_name = node_to_agent[node_name]
                     completed_results[node_name] = node_output
 
                     # 根据节点类型提取展示内容
-                    content = ""
-                    if node_name == "researcher":
-                        content = node_output.get("research_result", {}).get("summary", "知识检索完成")[:200]
-                    elif node_name == "analyst":
-                        content = node_output.get("analysis_result", {}).get("summary", "数据分析完成")[:200]
-                    elif node_name == "writer":
-                        content = node_output.get("report_result", {}).get("report", "")[:200]
-                    elif node_name == "checker":
-                        passed = node_output.get("check_result", {}).get("passed", False)
-                        content = "核查通过" if passed else "核查完成（有修改建议）"
+                    content = _extract_stream_content(node_name, node_output)
 
                     # 发送当前节点完成事件
                     yield _sse_event("agent_step", {
@@ -279,31 +305,29 @@ async def analyze_stream_sse(
                         "content": content,
                     })
 
+                    # 发送下一个未执行过的 Agent 的 running 事件
+                    seen_nodes.add(node_name)
+                    for next_node in agent_nodes_order:
+                        if next_node not in seen_nodes:
+                            next_agent_id, _ = node_to_agent[next_node]
+                            yield _sse_event("agent_step", {
+                                "type": "agent_step",
+                                "agent": next_agent_id,
+                                "status": "running",
+                                "content": "",
+                            })
+                            break
+
+            # 清理 executor
+            executor.shutdown(wait=False)
+
             # ===== 发送最终完成事件 =====
             report_text = completed_results.get("writer", {}).get("report_result", {}).get("report", "")
             research_result = completed_results.get("researcher", {}).get("research_result", {})
 
-            final_agent_steps = []
-            for node_name, (agent_id, agent_name) in node_to_agent.items():
-                node_out = completed_results.get(node_name, {})
-                if node_name == "researcher":
-                    step_content = node_out.get("research_result", {}).get("summary", "")[:200]
-                elif node_name == "analyst":
-                    step_content = node_out.get("analysis_result", {}).get("summary", "")[:200]
-                elif node_name == "writer":
-                    step_content = node_out.get("report_result", {}).get("report", "")[:200]
-                elif node_name == "checker":
-                    passed = node_out.get("check_result", {}).get("passed", False)
-                    step_content = "核查通过" if passed else "核查完成"
-                else:
-                    step_content = ""
-
-                final_agent_steps.append({
-                    "agent": agent_id,
-                    "agentName": agent_name,
-                    "status": "completed" if node_name in completed_results else "pending",
-                    "content": step_content,
-                })
+            final_agent_steps = _build_final_agent_steps(
+                node_to_agent, completed_results, agent_nodes_order
+            )
 
             yield _sse_event("complete", {
                 "type": "complete",
@@ -333,6 +357,49 @@ async def analyze_stream_sse(
 def _sse_event(event_type: str, data: dict) -> str:
     """格式化一条 SSE 事件"""
     return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _extract_stream_content(node_name: str, node_output: dict) -> str:
+    """从节点输出中提取展示内容"""
+    if node_name == "researcher":
+        return node_output.get("research_result", {}).get("summary", "知识检索完成")[:200]
+    elif node_name == "analyst":
+        return node_output.get("analysis_result", {}).get("summary", "数据分析完成")[:200]
+    elif node_name == "writer":
+        return node_output.get("report_result", {}).get("report", "")[:200]
+    elif node_name == "checker":
+        passed = node_output.get("check_result", {}).get("passed", False)
+        return "核查通过" if passed else "核查完成（有修改建议）"
+    return ""
+
+
+def _build_final_agent_steps(
+    node_to_agent: dict, completed_results: dict, agent_nodes_order: list
+) -> list:
+    """构建最终 Agent 步骤列表（用于 complete 事件）"""
+    final_agent_steps = []
+    for node_name in agent_nodes_order:
+        agent_id, agent_name = node_to_agent[node_name]
+        node_out = completed_results.get(node_name, {})
+        if node_name == "researcher":
+            step_content = node_out.get("research_result", {}).get("summary", "")[:200]
+        elif node_name == "analyst":
+            step_content = node_out.get("analysis_result", {}).get("summary", "")[:200]
+        elif node_name == "writer":
+            step_content = node_out.get("report_result", {}).get("report", "")[:200]
+        elif node_name == "checker":
+            passed = node_out.get("check_result", {}).get("passed", False)
+            step_content = "核查通过" if passed else "核查完成"
+        else:
+            step_content = ""
+
+        final_agent_steps.append({
+            "agent": agent_id,
+            "agentName": agent_name,
+            "status": "completed" if node_name in completed_results else "pending",
+            "content": step_content,
+        })
+    return final_agent_steps
 
 
 async def _run_agent_async(agent, query: str, context: dict = None) -> dict:

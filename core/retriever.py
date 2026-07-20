@@ -365,8 +365,10 @@ class HybridRetriever:
             else:
                 # 新文档，初始化分数
                 rrf_scores[text] = rrf_score
-                # 保存文档信息
-                doc_map[text] = result
+                # 保存文档信息，保留原始dense分数用于阈值过滤
+                doc_copy = result.copy()
+                doc_copy["dense_score"] = result["score"]  # 余弦相似度
+                doc_map[text] = doc_copy
 
         # ===== 处理BM25检索结果 =====
         for rank, result in enumerate(bm25_results):
@@ -378,9 +380,11 @@ class HybridRetriever:
                 # 两路都命中，累加分数（说明该文档在语义和关键词上都匹配）
                 rrf_scores[text] += rrf_score
             else:
-                # 仅BM25命中
+                # 仅BM25命中，无dense分数
                 rrf_scores[text] = rrf_score
-                doc_map[text] = result
+                doc_copy = result.copy()
+                doc_copy["dense_score"] = 0.0  # BM25-only，无余弦相似度
+                doc_map[text] = doc_copy
 
         # ===== 按RRF分数降序排序 =====
         sorted_texts = sorted(
@@ -422,8 +426,9 @@ class HybridRetriever:
         if not results:
             return []
 
-        # 获取最高分
-        max_score = max(r.get("score", 0) for r in results)
+        # 使用原始余弦相似度(dense_score)做阈值过滤
+        # RRF分数是排名分数(通常<1)，不适合与cosine阈值比较
+        max_score = max(r.get("dense_score", 0) for r in results)
 
         # 检查最高分是否低于阈值
         if max_score < self.similarity_threshold:
@@ -435,10 +440,10 @@ class HybridRetriever:
             # 返回空列表
             return []
 
-        # 过滤低于阈值的结果
+        # 按原始余弦相似度过滤低于阈值的结果
         filtered = [
             r for r in results
-            if r.get("score", 0) >= self.similarity_threshold
+            if r.get("dense_score", 0) >= self.similarity_threshold
         ]
 
         # 返回过滤后的结果

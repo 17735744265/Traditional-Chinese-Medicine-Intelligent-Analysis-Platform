@@ -230,7 +230,20 @@ export default function ChatPage() {
 
     try {
       // 尝试 SSE 流式输出
+      let settled = false; // 防止超时与回调互相冲突
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanup = () => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+      };
+
       await new Promise<void>((resolve, reject) => {
+        const safeResolve = () => { if (!settled) { settled = true; cleanup(); resolve(); } };
+        const safeReject = (err: any) => { if (!settled) { settled = true; cleanup(); reject(err); } };
+
         const eventSource = analyzeStream(
           text,
           // onMessage: 处理每条 SSE 消息
@@ -270,6 +283,14 @@ export default function ChatPage() {
                     isStreaming: false,
                   };
                 }
+                // 后端业务错误 —— 停止流式并显示错误
+                if (data.type === 'error') {
+                  return {
+                    ...msg,
+                    content: data.content || '分析失败，请重试',
+                    isStreaming: false,
+                  };
+                }
                 return msg;
               })
             );
@@ -292,20 +313,20 @@ export default function ChatPage() {
               );
               // 降级方案也保存报告
               persistReport(response.report, response.sources, response.agent_steps);
-              resolve();
+              safeResolve();
             } catch (err) {
-              reject(err);
+              safeReject(err);
             }
           },
-          // onComplete
-          () => resolve()
+          // onComplete: SSE 正常完成
+          () => safeResolve()
         );
 
-        // 超时保护
-        setTimeout(() => {
+        // 超时保护（仅用于防止无限等待，正常完成/降级会自动清除）
+        timeoutId = setTimeout(() => {
           eventSource.close();
-          reject(new Error('分析超时'));
-        }, 120000); // 2分钟超时
+          safeReject(new Error('分析超时，请重试'));
+        }, 300000); // 5 分钟超时
       });
     } catch (error) {
       throw error;

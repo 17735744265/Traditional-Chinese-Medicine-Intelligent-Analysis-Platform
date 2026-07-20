@@ -60,6 +60,8 @@ export const analyzeStream = (
   const encodedQuestion = encodeURIComponent(question);
   const eventSource = new EventSource(`/api/analyze/stream?question=${encodedQuestion}`);
 
+  let alreadyFailed = false; // 防止业务错误事件触发二次 onerror → 重复 fallback
+
   // 监听 agent_step 事件（每个 Agent 状态变更）
   eventSource.addEventListener('agent_step', (event: MessageEvent) => {
     try {
@@ -94,6 +96,7 @@ export const analyzeStream = (
 
   // 监听 error 事件（后端业务错误）
   eventSource.addEventListener('error', (event: MessageEvent) => {
+    alreadyFailed = true; // 标记为已知错误，阻止 onerror 二次触发 fallback
     if (event.data) {
       try {
         const data = JSON.parse(event.data);
@@ -105,10 +108,12 @@ export const analyzeStream = (
     eventSource.close();
   });
 
-  // 连接级别的网络错误（SSE 断开）
+  // 连接级别的网络错误（SSE 意外断开），仅在非业务错误时触发 fallback
   eventSource.onerror = (event) => {
-    console.error('SSE 连接错误:', event);
-    onError?.(event);
+    if (!alreadyFailed) {
+      console.error('SSE 连接错误:', event);
+      onError?.(event);
+    }
     eventSource.close();
   };
 

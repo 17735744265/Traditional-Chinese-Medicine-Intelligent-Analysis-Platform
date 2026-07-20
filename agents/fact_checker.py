@@ -59,7 +59,7 @@ class FactCheckerAgent(BaseAgent):
         使用PromptBuilder生成系统提示词（v2.0优化版）
         """
         builder = PromptBuilder(template=CHECKER_PROMPT)
-        return builder.build(query=query)
+        return builder.build(variables={"query": query})
 
     def run(self, query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
         """

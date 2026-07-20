@@ -79,10 +79,14 @@ class AgentTrace(BaseModel):
     ===============
     记录每个Agent的执行状态
     """
-    # Agent名称
-    agent: str = Field(description="Agent名称")
-    # 执行状态
+    # Agent标识（与前端agentConfig key对应，如 researcher/analyst/writer/reviewer）
+    agent: str = Field(description="Agent标识")
+    # Agent显示名称（如 研究员/分析师/撰写员/核查员）
+    agentName: str = Field(default="", description="Agent显示名称")
+    # 执行状态: pending/running/completed/error
     status: str = Field(description="执行状态")
+    # 该Agent的输出内容摘要
+    content: str = Field(default="", description="输出内容摘要")
     # 是否通过（核查员专用）
     passed: Optional[bool] = Field(default=None, description="是否通过核查")
 

@@ -65,7 +65,7 @@ class TCMResearcherAgent(BaseAgent):
         - 版本管理：RESEARCHER_PROMPT带版本号，便于追踪和回滚
         """
         builder = PromptBuilder(template=RESEARCHER_PROMPT)
-        return builder.build(query=query)
+        return builder.build(variables={"query": query})
 
     def run(self, query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
         """
