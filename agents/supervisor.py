@@ -320,10 +320,13 @@ class SupervisorAgent:
         logger.info(f"🔢 搜索尝试次数: {new_search_attempts}")
 
         # 调用研究员Agent
+        logger.info(f"[Supervisor] 调用研究员, query={state['query'][:50]}")
         research_result = self.researcher.run(
             query=state["query"],
             context={"background": state.get("metadata", {}).get("background", "")}
         )
+        logger.info(f"[Supervisor] 研究员返回: keys={list(research_result.keys()) if research_result else 'None'}")
+        logger.debug(f"[Supervisor] 研究员sources数量={len(research_result.get('sources', [])) if research_result else 0}")
 
         # 返回状态更新
         return {

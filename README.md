@@ -71,37 +71,67 @@
 
 ## 🚀 快速启动
 
-### 方式一：本地运行
+### 环境要求
+
+- **Python** 3.10+
+- **Node.js** 18+ (前端)
+- **DeepSeek API Key** ([获取地址](https://platform.deepseek.com))
+
+### 方式一：一键启动（推荐）
 
 ```bash
-# 1. 克隆项目
 cd tcm-analysis-platform
 
-# 2. 创建虚拟环境
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# 3. 安装依赖
+# 1. 安装依赖
 pip install -r requirements.txt
 
-# 4. 配置环境变量
+# 2. 配置 .env（填入 DEEPSEEK_API_KEY）
 cp .env.example .env
-# 编辑 .env 文件，填入 DEEPSEEK_API_KEY
 
-# 5. 导入示例数据
-python ingest.py
+# 3. 导入数据 + 检查环境
+python start.py ingest
 
-# 6. 启动服务
-python main.py
-# 服务启动在 http://localhost:8000
+# 4. 分别在两个终端启动：
+# 终端1：后端
+python start.py backend
+# 终端2：前端
+cd frontend && npx vite --host 0.0.0.0 --port 3000
+
+# 然后访问 http://localhost:3000/chat
 ```
 
-### 方式二：Docker部署
+### 方式二：手动启动
 
 ```bash
-# 确保 .env 文件已配置
+# 1. 安装依赖
+pip install -r requirements.txt
+cd frontend && npm install && cd ..
+
+# 2. 配置环境变量
+cp .env.example .env  # 编辑填入 DEEPSEEK_API_KEY
+
+# 3. 导入数据
+python ingest.py
+
+# 4. 启动后端 (http://localhost:8000)
+python main.py
+
+# 5. 启动前端 (http://localhost:3000)
+cd frontend && npx vite --host 0.0.0.0 --port 3000
+```
+
+### 方式三：Docker 部署
+
+```bash
 docker-compose up -d
-# 服务启动在 http://localhost:8000
+```
+
+### 📺 实时日志监控
+
+```bash
+python logs.py            # 实时跟踪（Ctrl+C 退出）
+python logs.py -n 30      # 显示最近 30 行
+python logs.py -a         # 显示今日全部日志
 ```
 
 ## 📂 目录结构
@@ -145,48 +175,82 @@ tcm-analysis-platform/
 ├── api/                       # API层
 │   ├── routes.py              # FastAPI路由
 │   └── schemas.py             # 请求响应模型
+├── frontend/                  # 前端 (React + TypeScript)
+│   ├── src/
+│   │   ├── pages/ChatPage.tsx # 对话主页面
+│   │   ├── components/        # UI 组件
+│   │   └── api/               # API 调用
+│   └── vite.config.ts
 ├── evaluate/                  # 评估模块
 │   ├── evaluate_retrieval.py  # 检索评估
 │   └── evaluate_agent.py      # Agent评估
+├── start.py                   # 一键启动脚本
+├── logs.py                    # 实时日志查看
 └── data/                      # 数据目录
     ├── test_set.json          # 测试集（20条问答对）
     └── sample_docs/           # 示例文档
-        ├── 中药基础知识.txt
-        ├── 经典方剂介绍.txt
-        └── 中医诊断方法.txt
+        ├── 针灸基础理论.txt
+        ├── 针灸学基础知识.txt
+        ├── 黄芪药理作用.txt
+        ├── 六味地黄丸.txt
+        └── ...
 ```
 
-## 📡 API接口文档
+## 📡 API 接口
 
-### 1. 健康检查
+服务启动后访问 http://localhost:8000/docs 查看 Swagger 文档。
 
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/health` | GET | 健康检查 |
+| `/api/chat` | POST | 多轮对话（带知识库检索） |
+| `/api/analyze` | POST | 多Agent深度分析（研究员→分析师→撰写员→核查员） |
+| `/api/analyze/stream` | GET | SSE 流式分析（实时进度） |
+| `/api/query` | POST | 单轮问答 |
+| `/api/chat/history` | GET | 对话历史 |
+
+**请求示例：**
+
+```bash
+# 快速问答（带知识库检索）
+curl -X POST http://localhost:8000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "什么是针灸", "session_id": "test"}'
+
+# 深度多Agent分析
+curl -X POST http://localhost:8000/api/analyze \
+  -H "Content-Type: application/json" \
+  -d '{"question": "分析黄芪的药理作用", "session_id": "test"}'
 ```
-GET /health
-响应: {"status": "healthy", "version": "1.0.0"}
+
+### 响应字段
+
+**ChatResponse：**
+```json
+{
+  "reply": "针灸是中医的重要组成部分...",
+  "sources": [
+    {"id": "1", "title": "针灸基础理论", "source": "知识库 · 针灸基础理论",
+     "snippet": "针灸包括针法和灸法...", "confidence": 0.85}
+  ],
+  "status": "completed"
+}
 ```
 
-### 2. 单轮问答
-
-```
-POST /query
-请求体: {"question": "当归的功效是什么？", "session_id": "test-001"}
-响应: {"answer": "...", "sources": [...]}
-```
-
-### 3. 多Agent协作分析
-
-```
-POST /analyze
-请求体: {"topic": "分析四物汤的配伍原理", "session_id": "test-001"}
-响应: {"report": "...", "agent_trace": [...], "sources": [...]}
-```
-
-### 4. 多轮对话
-
-```
-POST /chat
-请求体: {"message": "帮我分析这个方子", "session_id": "test-001", "history": [...]}
-响应: {"reply": "...", "sources": [...]}
+**AnalyzeResponse：**
+```json
+{
+  "report": "# 黄芪药理作用分析报告\n\n## 摘要...",
+  "agent_steps": [
+    {"agent": "researcher", "agentName": "研究员", "status": "completed", "content": "..."},
+    {"agent": "analyst", "agentName": "分析师", "status": "completed", "content": "..."},
+    {"agent": "writer", "agentName": "撰写员", "status": "completed", "content": "..."},
+    {"agent": "reviewer", "agentName": "核查员", "status": "completed", "content": "核查通过"}
+  ],
+  "sources": [...],
+  "metadata": {"total_time": 22.5, "search_attempts": 1},
+  "status": "completed"
+}
 ```
 
 ## 📊 评估指标

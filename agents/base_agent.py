@@ -77,6 +77,8 @@ class BaseAgent(ABC):
         self.total_tokens = 0
         # 总调用次数
         self.total_calls = 0
+        # 最近一次工具执行结果（用于来源追踪）
+        self._last_tool_results: List[Dict] = []
 
         # 记录Agent初始化
         logger.info(f"🤖 Agent [{self.name}] 初始化完成，角色: {self.role}")
@@ -177,6 +179,8 @@ class BaseAgent(ABC):
             # 循环直到LLM不再调用工具（返回最终文本回复）
             max_tool_rounds = 5  # 最多5轮工具调用，防止死循环
             tool_round = 0
+            # 收集所有工具执行的原始结果（用于来源追踪）
+            self._last_tool_results = []
 
             while hasattr(response, 'tool_calls') and response.tool_calls and tool_round < max_tool_rounds:
                 tool_round += 1
@@ -195,6 +199,13 @@ class BaseAgent(ABC):
 
                     # 查找并执行工具
                     tool_result = self._execute_tool(tool_name, tool_args)
+
+                    # 保存工具原始结果（用于来源追踪）
+                    self._last_tool_results.append({
+                        "tool_name": tool_name,
+                        "tool_args": tool_args,
+                        "raw_output": tool_result,
+                    })
 
                     # 将工具结果作为ToolMessage加入消息列表
                     messages.append(ToolMessage(

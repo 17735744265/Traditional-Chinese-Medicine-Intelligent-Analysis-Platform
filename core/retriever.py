@@ -172,12 +172,12 @@ class HybridRetriever:
         # ===== 第一步：执行Dense检索 =====
         dense_results = self._dense_retrieve(query, n_results=k * 2)
         # 记录Dense检索结果数
-        logger.info(f"🔵 Dense检索返回 {len(dense_results)} 条结果")
+        logger.info(f"[Dense] 检索返回 {len(dense_results)} 条结果")
 
         # ===== 第二步：执行BM25检索 =====
         bm25_results = self._bm25_retrieve(query, top_n=k * 2)
         # 记录BM25检索结果数
-        logger.info(f"🟡 BM25检索返回 {len(bm25_results)} 条结果")
+        logger.info(f"[BM25] 检索返回 {len(bm25_results)} 条结果")
 
         # ===== 第三步：融合两路结果 =====
         # 使用Reciprocal Rank Fusion (RRF) 算法融合

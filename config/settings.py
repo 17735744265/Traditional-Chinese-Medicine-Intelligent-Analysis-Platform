@@ -26,19 +26,6 @@ logging.basicConfig(
 # 获取本模块的日志记录器实例
 logger = logging.getLogger(__name__)
 
-# 配置loguru日志拦截器：标准logging模块的输出自动转发到loguru统一处理
-# 这样即使其他模块仍使用 logging.getLogger()，日志也能被loguru统一格式化和管理
-try:
-    from loguru import logger as loguru_logger
-    loguru_logger.add(
-        logging.StreamHandler(),
-        format="{time:YYYY-MM-DD HH:mm:ss} | {level:<8} | {name} | {message}",
-        level="INFO",
-        filter="",
-    )
-except ImportError:
-    pass  # loguru 未安装时静默降级，使用标准 logging
-
 
 class Settings:
     """

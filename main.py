@@ -10,6 +10,12 @@ FastAPI应用的启动入口，负责：
 
 # 导入日志记录器
 import logging
+import sys
+
+# 强制 stderr 为 UTF-8，确保 emoji 日志在 Windows 终端正常显示
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 # 导入时间模块
 import time
 # 导入上下文管理器（用于lifespan）
@@ -29,22 +35,62 @@ from api.routes import router as api_router
 from api.knowledge_routes import router as knowledge_router
 from api.evaluate_routes import router as evaluate_router
 
-# 配置标准日志（作为fallback）
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S"
-)
-# 获取本模块的日志记录器
-logger = logging.getLogger(__name__)
+# ===== 日志配置：loguru 接管所有日志，彩色实时输出 =====
+# 移除 loguru 默认 handler，避免重复输出
+loguru_logger.remove()
 
-# 配置loguru日志拦截器：标准logging的输出自动转发到loguru统一处理
+# 添加彩色终端输出（INFO 及以上）
 loguru_logger.add(
-    logging.StreamHandler(),
-    format="{time:YYYY-MM-DD HH:mm:ss} | {level:<8} | {name} | {message}",
+    sys.stderr,
+    format=(
+        "<green>{time:HH:mm:ss}</green> | "
+        "<level>{level:<7}</level> | "
+        "<cyan>{name:<20}</cyan> | "
+        "<level>{message}</level>"
+    ),
     level="INFO",
-    filter="",
+    colorize=True,
+    backtrace=False,
+    diagnose=False,
 )
+
+# 同时写入日志文件（保留完整记录）
+loguru_logger.add(
+    "logs/app_{time:YYYY-MM-DD}.log",
+    format="{time:YYYY-MM-DD HH:mm:ss} | {level:<7} | {name:<20} | {message}",
+    level="DEBUG",
+    rotation="10 MB",
+    retention="7 days",
+    encoding="utf-8",
+    backtrace=True,
+    diagnose=True,
+)
+
+# 静音第三方库的噪声日志
+for noisy_lib in ["httpx", "huggingface_hub", "sentence_transformers", "urllib3", "chromadb", "chromadb.telemetry"]:
+    loguru_logger.disable(noisy_lib)
+# 抑制 ChromaDB 的 "X changes detected" 轮询日志
+logging.getLogger("chromadb").setLevel(logging.WARNING)
+logging.getLogger("chromadb.telemetry").setLevel(logging.WARNING)
+
+# 拦截标准 logging → loguru（统一格式、颜色、文件输出）
+class _InterceptHandler(logging.Handler):
+    def emit(self, record):
+        try:
+            level = loguru_logger.level(record.levelname).name
+        except ValueError:
+            level = record.levelno
+        # 提取原始 logger 名称（截断超长名称）
+        name = record.name
+        if len(name) > 22:
+            name = "..." + name[-19:]
+        # 绑定 logger 名并输出，保留原始调用位置
+        loguru_logger.bind(name=name).opt(
+            depth=6, exception=record.exc_info
+        ).log(level, record.getMessage())
+
+logging.basicConfig(handlers=[_InterceptHandler()], level=logging.INFO, force=True)
+logger = loguru_logger.bind(name="main")
 
 
 # ===== 应用生命周期管理 =====

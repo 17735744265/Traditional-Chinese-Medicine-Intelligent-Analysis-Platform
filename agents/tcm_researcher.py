@@ -15,6 +15,9 @@ from typing import List, Dict, Optional, Any
 
 # 导入LangChain消息类型
 from langchain_core.messages import SystemMessage, HumanMessage
+# 导入正则表达式和JSON
+import re
+import json
 
 # 导入Agent基类
 from agents.base_agent import BaseAgent
@@ -36,7 +39,7 @@ class TCMResearcherAgent(BaseAgent):
     2. 从检索结果中提取关键信息
     3. 输出结构化的知识摘要（包含来源标注）
 
-    输入：用户的中医药相关问题
+    输入：用户的中医药问题
     输出：结构化的知识摘要 + 引用来源
     """
 
@@ -106,13 +109,22 @@ class TCMResearcherAgent(BaseAgent):
             messages = [system_msg, user_msg]
 
             # 调用LLM（使用工具以支持RAG检索）
+            logger.info(f"研究员 call_llm 开始，tools数量={len(self.tools)}")
             response = self.call_llm(messages, use_tools=True)
+            logger.info(f"研究员 call_llm 完成, tool_results长度={len(self._last_tool_results)}")
+            for idx, tr in enumerate(self._last_tool_results):
+                raw = tr.get("raw_output", "")
+                logger.debug(f"tool_result[{idx}] tool_name={tr.get('tool_name','?')}, raw前200={raw[:200]}")
 
             # 提取响应内容
             content = response.content
 
-            # 尝试解析来源信息
-            sources = self._extract_sources(content)
+            # 优先从工具原始输出中提取结构化来源信息
+            sources = self._extract_sources_from_tools()
+            logger.info(f"从工具提取到 {len(sources)} 条来源")
+            # 如果工具来源为空，尝试从LLM输出中补充提取
+            if not sources:
+                sources = self._extract_sources(content)
             # 保存来源信息
             self.last_sources = sources
 
@@ -146,34 +158,134 @@ class TCMResearcherAgent(BaseAgent):
                 "error": str(e),
             }
 
+    def _extract_sources_from_tools(self) -> List[Dict]:
+        """
+        从工具原始输出中提取结构化来源信息
+        ======================================
+        从 _last_tool_results 的工具输出文本中提取JSON元数据块。
+        工具输出末尾包含：
+            ===SOURCE_METADATA_START===
+            [{"id":1,"source":"xxx.txt","score":0.634,"snippet":"..."}]
+            ===SOURCE_METADATA_END===
+
+        输出格式与前端 SourceCitation 类型对齐：
+        {id, title, source, snippet, confidence}
+
+        返回:
+            List[Dict]: 结构化来源列表
+        """
+        sources = []
+
+        # 从 base_agent 收集的工具原始输出中提取
+        tool_results = getattr(self, '_last_tool_results', [])
+        logger.info(f"_extract_sources_from_tools 进入! tool_results长度={len(tool_results)}")
+        logger.info(f"📚 工具原始结果数量: {len(tool_results)}")
+
+        for tool_result in tool_results:
+            raw_output = tool_result.get("raw_output", "")
+            logger.info(f"📚 工具原始输出长度: {len(raw_output)} 字符")
+
+            # 提取JSON元数据块（使用[\s\S]*?匹配包含换行符的JSON内容）
+            metadata_match = re.search(
+                r'===SOURCE_METADATA_START===\s*\n\s*([\s\S]*?)\s*\n\s*===SOURCE_METADATA_END===',
+                raw_output,
+            )
+
+            if metadata_match:
+                try:
+                    metadata_items = json.loads(metadata_match.group(1))
+                    logger.info(f" JSON元数据解析成功，共 {len(metadata_items)} 条")
+
+                    for item in metadata_items:
+                        source_file = item.get("source", "unknown")
+                        doc_title = source_file.replace('.txt', '').replace('_', ' ')
+                        snippet = re.sub(r'\s+', ' ', item.get("snippet", ""))[:200]
+                        score = item.get("score", 0)
+
+                        sources.append({
+                            "id": str(item.get("id", len(sources) + 1)),
+                            "title": doc_title,
+                            "source": f"知识库 · {doc_title}",
+                            "snippet": snippet,
+                            "confidence": round(score, 2),
+                        })
+                except json.JSONDecodeError as e:
+                    logger.warning(f"📚 JSON元数据解析失败: {e}")
+            else:
+                logger.warning("📚 未在工具输出中找到SOURCE_METADATA标记")
+
+                # fallback: 正则解析文本格式
+                pattern = r'【来源(\d+)】\(文件:\s*([^,]+),\s*相关度:\s*([\d.]+)'
+                for match in re.finditer(pattern, raw_output):
+                    idx, source_file, score = match.group(1), match.group(2).strip(), float(match.group(3))
+                    doc_title = source_file.replace('.txt', '').replace('_', ' ')
+                    sources.append({
+                        "id": str(idx),
+                        "title": doc_title,
+                        "source": f"知识库 · {doc_title}",
+                        "snippet": "",
+                        "confidence": round(score, 2),
+                    })
+
+        logger.info(f" 最终提取到 {len(sources)} 条来源信息")
+        return sources
+
     def _extract_sources(self, content: str) -> List[Dict]:
         """
-        从LLM输出中提取来源信息
-        ============================
-        解析LLM输出中的来源标注，提取结构化的来源列表。
+        从LLM输出中提取来源信息（fallback方法）
+        ==========================================
+        当工具未返回 SOURCE_METADATA 时，从 LLM 输出的文本中
+        智能解析来源标注。输出格式与前端 SourceCitation 类型对齐。
 
         参数:
             content: LLM输出的文本内容
 
         返回:
-            List[Dict]: 来源信息列表
+            List[Dict]: 格式为 {id, title, source, snippet, confidence}
         """
-        # 初始化来源列表
         sources = []
 
-        # 按行解析，寻找来源标注
-        # 常见格式："来源：xxx" 或 "（出处：xxx）" 或 "[文档名]"
-        lines = content.split('\n')
-        for line in lines:
-            # 检查是否包含来源关键词
-            if '来源' in line or '出处' in line or '引用' in line:
-                # 提取来源信息
-                source_text = line.strip()
-                # 添加到来源列表
+        # 模式1：匹配 "【来源N】(文件: xxx, 相关度: 0.xxx)" 格式
+        pattern1 = re.compile(
+            r'【来源(\d+)】\s*\(\s*文件:\s*([^,]+),\s*相关度:\s*([\d.]+)\s*\)',
+        )
+        for match in pattern1.finditer(content):
+            idx, source_file, score = match.groups()
+            doc_title = source_file.strip().replace('.txt', '').replace('_', ' ')
+            sources.append({
+                "id": str(idx),
+                "title": doc_title,
+                "source": f"知识库 · {doc_title}",
+                "snippet": "",
+                "confidence": round(float(score), 2),
+            })
+
+        # 模式2：匹配 "[文档N] 文件名" 或 "[N] 文件名" 格式
+        pattern2 = re.compile(r'\[文档\s*(\d+)\]\s*(.+?)(?:[，,。\n]|$)')
+        for match in pattern2.finditer(content):
+            idx, doc_name = match.groups()
+            doc_title = doc_name.strip().replace('.txt', '').replace('_', ' ')
+            # 避免重复添加
+            if not any(s["id"] == str(idx) for s in sources):
                 sources.append({
-                    "raw_text": source_text,  # 原始文本
-                    "type": "inline_citation",  # 来源类型
+                    "id": str(idx),
+                    "title": doc_title,
+                    "source": f"知识库 · {doc_title}",
+                    "snippet": "",
+                    "confidence": 0.0,
                 })
 
-        # 如果没有从文本中提取到来源，返回空列表
+        # 模式3：匹配 "[来源: xxx]" 或 "[来源：xxx]"
+        pattern3 = re.compile(r'\[来源[：:]\s*(.+?)\]')
+        for i, match in enumerate(pattern3.finditer(content), start=len(sources) + 1):
+            doc_name = match.group(1).strip().replace('.txt', '').replace('_', ' ')
+            sources.append({
+                "id": str(i),
+                "title": doc_name,
+                "source": f"知识库 · {doc_name}",
+                "snippet": "",
+                "confidence": 0.0,
+            })
+
+        logger.info(f"📚 从LLM输出中提取到 {len(sources)} 条来源（fallback模式）")
         return sources

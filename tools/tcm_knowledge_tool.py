@@ -8,6 +8,8 @@ Agent可以在推理过程中主动调用此工具来检索中医药知识。
 
 # 导入日志记录器
 import logging
+# 导入JSON模块（用于在输出末尾附加结构化元数据）
+import json
 # 导入类型提示
 from typing import Optional
 
@@ -49,18 +51,19 @@ def create_tcm_knowledge_tool(
             query: 检索查询文本
 
         返回:
-            str: 检索到的知识文本
+            str: 检索到的知识文本（末尾附带结构化JSON元数据）
         """
         # 记录检索请求
-        logger.info(f"🔧 [工具] 中医知识检索: {query[:50]}...")
+        logger.info(f"[工具] 中医知识检索: {query[:50]}...")
 
         try:
             # 执行混合检索
             results = retriever.retrieve(query)
+            logger.info(f"[工具] 检索结果: results数量={len(results) if results else 0}")
 
             # 如果没有检索结果
             if not results:
-                logger.info("🔧 [工具] 未检索到相关知识")
+                logger.info(" [工具] 未检索到相关知识")
                 return "未在知识库中找到相关信息。"
 
             # 如果有重排序器，进行重排序
@@ -69,13 +72,14 @@ def create_tcm_knowledge_tool(
 
             # 将检索结果格式化为文本
             formatted_parts = []
+            metadata_items = []
             for i, result in enumerate(results, 1):
                 text = result.get("text", "")
                 source = result.get("source", "unknown")
                 score = result.get("score", 0)
                 rerank_score = result.get("rerank_score", None)
 
-                # 构建格式化的结果文本
+                # 构建格式化的结果文本（供LLM阅读理解）
                 part = f"【来源{i}】(文件: {source}, 相关度: {score:.3f}"
                 if rerank_score is not None:
                     part += f", 重排分: {rerank_score:.3f}"
@@ -83,8 +87,23 @@ def create_tcm_knowledge_tool(
 
                 formatted_parts.append(part)
 
+                # 构建结构化元数据（供来源追踪提取）
+                metadata_items.append({
+                    "id": i,
+                    "source": source,
+                    "score": round(score, 3),
+                    "snippet": text[:300],
+                })
+
             # 合并所有结果
             formatted_text = "\n---\n".join(formatted_parts)
+
+            # 在末尾附加JSON元数据块（用特殊标记包裹，便于正则提取）
+            metadata_json = json.dumps(metadata_items, ensure_ascii=False)
+            formatted_text += f"\n\n===SOURCE_METADATA_START===\n{metadata_json}\n===SOURCE_METADATA_END===\n"
+
+            logger.info(f"[工具] 输出完毕: metadata_items={len(metadata_items)}条, 总长度={len(formatted_text)}字符")
+            logger.debug(f"[工具] JSON块预览: {metadata_json[:200]}")
 
             # 记录检索结果
             logger.info(f"🔧 [工具] 检索到 {len(results)} 条相关知识")
