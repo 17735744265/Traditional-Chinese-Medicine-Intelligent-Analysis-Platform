@@ -61,37 +61,63 @@ def get_supervisor():
 
 # ===== 路由定义 =====
 
-@router.get("/health", response_model=HealthResponse, tags=["系统"])
+@router.get("/health", tags=["系统"])
 async def health_check():
     """
     健康检查接口
     ==============
-    用于监控和负载均衡器检测服务是否正常运行。
+    检查各组件状态，字段与前端 HealthStatus 类型对齐。
+    使用 JSONResponse 直接返回，确保格式与前端完全一致。
 
-    返回:
-        HealthResponse: 服务状态信息
+    返回字段:
+        status: 整体状态 (healthy/degraded/unhealthy)
+        api: API 服务是否正常
+        knowledgeBase: 知识库是否可用
+        agents: Agent 系统是否可用
+        timestamp: 检查时间
     """
-    # 记录健康检查请求
-    logger.info("🏥 健康检查请求")
+    logger.info("健康检查请求")
 
-    # 检查Supervisor是否可用
+    # --- 检查 API 服务 ---
+    api_ok = True
+
+    # --- 检查 Supervisor / Agent 系统 ---
+    agents_ok = True
     try:
-        supervisor = get_supervisor()
-        supervisor_available = True
+        get_supervisor()
     except Exception as e:
-        # Supervisor初始化失败
-        supervisor_available = False
-        logger.error(f"❌ Supervisor不可用: {e}")
+        agents_ok = False
+        logger.warning(f"Supervisor 不可用: {e}")
 
-    # 返回健康状态
-    return HealthResponse(
-        status="healthy" if supervisor_available else "degraded",
-        version="1.0.0",
-        details={
-            "supervisor_ready": supervisor_available,
-            "timestamp": time.time(),
-        }
-    )
+    # --- 检查知识库（ChromaDB） ---
+    kb_ok = True
+    try:
+        from core.vectorstore import VectorStore
+        vs = VectorStore()
+        count = vs.get_count()
+        kb_ok = count > 0
+        if not kb_ok:
+            logger.warning("知识库为空")
+    except Exception as e:
+        kb_ok = False
+        logger.warning(f"知识库检查失败: {e}")
+
+    # --- 综合状态 ---
+    if api_ok and kb_ok and agents_ok:
+        overall = "healthy"
+    elif api_ok and not kb_ok and agents_ok:
+        overall = "degraded"
+    else:
+        overall = "degraded"
+
+    return JSONResponse(content={
+        "status": overall,
+        "api": api_ok,
+        "knowledgeBase": kb_ok,
+        "agents": agents_ok,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "version": "1.0.0",
+    })
 
 
 @router.post("/query", response_model=QueryResponse, tags=["问答"])

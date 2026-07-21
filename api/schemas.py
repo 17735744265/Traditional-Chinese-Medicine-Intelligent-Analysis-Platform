@@ -179,13 +179,17 @@ class HealthResponse(BaseModel):
     """
     健康检查响应模型
     ==================
+    字段与前端 HealthStatus 类型对齐。
     """
-    # 服务状态
-    status: str = Field(description="服务状态")
+    # 整体状态
+    status: str = Field(description="整体服务状态: healthy/degraded/unhealthy")
+    # API 服务是否正常
+    api: bool = Field(description="API 服务状态")
+    # 知识库是否可用
+    knowledgeBase: bool = Field(description="知识库（ChromaDB）状态")
+    # Agent 系统是否可用
+    agents: bool = Field(description="Agent 系统状态")
+    # 检查时间戳
+    timestamp: str = Field(description="检查时间")
     # 版本号
     version: str = Field(default="1.0.0", description="版本号")
-    # 附加信息
-    details: Optional[Dict[str, Any]] = Field(
-        default=None,
-        description="附加信息"
-    )
